@@ -1,46 +1,137 @@
-# Smart Complaint Escalation System
+# Live News Tracker & Query System
 
-A role-based complaint management platform that automatically routes and escalates service requests based on worker availability, workload, and area — reducing manual coordination between customers, workers, and administrators.
+Point it at a live news stream and it transcribes the broadcast as it happens,
+on your GPU. You can then ask questions about anything that was said, and every
+answer cites the exact moment in the broadcast.
 
-## Overview
+```
+YouTube live / stream URL / video file
+        │  yt-dlp resolves the audio stream
+        ▼
+ffmpeg ── 16 kHz mono PCM, read in 1 s blocks
+        │
+        ▼
+faster-whisper (CUDA float16 → CPU int8 fallback)   rolling buffer, VAD
+        │  timestamped segments
+        ▼
+SQLite + FTS5 ──────────────► SSE ──► live transcript in the browser
+        │
+        ▼  question
+context selection (whole transcript, or keyword hits + last 15 min)
+        │
+        ▼
+Gemini ──► answer with [hh:mm:ss] citations ──► click to jump in the transcript
+```
 
-The system connects three types of users through a single platform:
+## Features
 
-- **Customers** — submit complaints or job requests, which are logged into the system.
-- **Workers** — register with their job descriptions, skills, and availability.
-- **Admins** — oversee the platform and handle escalated cases.
+- **Any source:** YouTube live streams, other yt-dlp-supported sites, direct
+  HLS/HTTP streams, or a local video/audio file. *Pace like live* plays recorded
+  media at real speed, which is handy for demos.
+- **Live transcript:** new sentences stream into the dashboard over server-sent
+  events, with timestamps, search highlighting and a "jump to live" button.
+- **Grounded Q&A:** Gemini answers *only* from the transcript and cites
+  timestamps. Clicking a citation scrolls the transcript to that moment.
+- **Several streams at once:** each session runs in its own worker and shares
+  one Whisper model on the GPU.
+- **Persistent:** sessions and transcripts live in SQLite, so you can come back
+  and ask about yesterday's broadcast.
 
-When a complaint comes in, the backend automatically assigns it to a suitable worker based on their **availability**, **current workload**, and **service area**. This removes the need for manual dispatching and speeds up resolution time.
+## Performance
 
-## Escalation Logic
+On a laptop RTX 3050 (6 GB) with `WHISPER_MODEL=small` (CUDA float16), each
+12-second chunk takes about **0.3–0.4 s to transcribe, roughly 35× faster than real
+time**. A live DW News stream stayed under 15 s behind the broadcast. The headroom
+is what lets several streams share one GPU.
 
-If an assigned worker doesn't accept a task within a set time window (2–3 days), the system automatically:
+## How the streaming transcription works
 
-1. Reassigns the task to the next available worker.
-2. Repeats this process until a worker accepts, or the time threshold is exceeded.
-3. Escalates the task to a higher authority (admin) if no worker accepts it in time, ensuring nothing falls through the cracks.
+Whisper is built for complete clips, not endless streams. Cutting audio every N
+seconds would split words at chunk edges, so the worker keeps a **rolling
+buffer**:
 
-## Project Scope
+1. ffmpeg's audio is appended to the buffer in 1-second blocks.
+2. Every `CHUNK_SECONDS` (default 12 s), the buffer is transcribed with voice
+   activity detection, so silence and music are skipped.
+3. Segments that end more than 1.5 s before the buffer's end, **and are followed
+   by a pause**, are **committed**: saved and pushed to the browser. Everything
+   after is **held back**, because it might be cut mid-word.
+4. The buffer is cut **in the middle of that pause** (word-level timestamps, at
+   least 0.3 s of silence). The held-back audio is transcribed again together
+   with the next chunk. Cutting where speech is continuous makes Whisper hear the
+   tail of the last word twice: in testing, "…city corporation | has closed…"
+   came out as "immigration has closed". Cutting at pauses removed that.
+5. If a speaker never pauses and the buffer passes 2.5 chunks, everything is
+   committed anyway, which bounds latency.
 
-The original design targeted a municipal-wide deployment, with escalation flowing up to city/municipal authorities. Given the timeline of the course project, the scope was deliberately reduced to a **single apartment complex**, with the admin role standing in for the municipal authority. The underlying architecture (roles, routing, and escalation logic) is designed to scale back up to a larger deployment.
+Every segment keeps its offset from the start of the stream, which is where
+the `[hh:mm:ss]` citations come from.
 
-## Key Features
+## Answering questions
 
-- Role-based access for customers, workers, and admins
-- Automated, skill- and availability-based task routing
-- Time-based automatic escalation to prevent unresolved complaints
-- Extensible backend logic to support additional departments or regions
+A long broadcast still fits comfortably in Gemini's context window. Three hours
+of speech is about 30k words. So the default is to send **the whole timestamped
+transcript**. Past `FULL_CONTEXT_CHARS`, the context switches to **SQLite FTS5
+(BM25) keyword hits plus the latest 15 minutes**. When over budget, keyword hits
+are kept first and the recent window is filled newest-first.
+The system prompt requires every claim to be cited and tells Gemini to say so
+when the transcript doesn't cover the question.
 
-## Planned Improvements
+## Quickstart
 
-- **Fairness in task routing** — prevent the same worker from being repeatedly skipped or overloaded
-- **Configurable escalation windows** — justify and tune the 2–3 day threshold based on real usage data rather than a fixed default
-- **Audit/logging trail** — track who was assigned what, when, and why, for traceability when something goes wrong
+Requirements: Python 3.10+, [ffmpeg](https://ffmpeg.org/) on `PATH` (`winget install Gyan.FFmpeg`),
+a [Gemini API key](https://aistudio.google.com/apikey), and optionally an NVIDIA GPU.
 
-## Tech Stack
+```bash
+python -m venv .venv
+.venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env            # then paste your GEMINI_API_KEY into .env
+python -m newstracker             # http://127.0.0.1:8000
+```
 
-<!-- Fill in the actual languages/frameworks you used, e.g.: Node.js, Express, MongoDB, React -->
+Paste a YouTube live URL (any 24/7 news channel's live stream works) and click
+**Start tracking**. The first lines appear after about 15 seconds. The Whisper
+model downloads on first use.
 
-## Setup
+## Configuration (`.env`)
 
-<!-- Add installation/run instructions once the code is pushed -->
+| Variable | Default | |
+|---|---|---|
+| `GEMINI_API_KEY` | none | required for questions |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | any Gemini text model |
+| `WHISPER_MODEL` | `small` | `tiny` … `large-v3` |
+| `WHISPER_DEVICE` | `auto` | `auto` tries CUDA float16, then CPU int8 |
+| `WHISPER_LANGUAGE` | auto-detect | e.g. `en`, `hi`, `ta` |
+| `CHUNK_SECONDS` | `12` | lower means lower latency but less context per pass |
+| `FULL_CONTEXT_CHARS` | `400000` | above this, retrieval replaces the full transcript |
+
+## API
+
+| | |
+|---|---|
+| `POST /api/sessions` `{source, pace_realtime}` | start tracking |
+| `GET /api/sessions` · `GET /api/sessions/{id}` | list / inspect |
+| `POST /api/sessions/{id}/stop` · `DELETE /api/sessions/{id}` | stop / delete |
+| `GET /api/sessions/{id}/segments?since_id=` | transcript |
+| `GET /api/sessions/{id}/search?q=` | full-text search |
+| `GET /api/sessions/{id}/events` | live SSE: `segment`, `status`, `meta` events |
+| `POST /api/sessions/{id}/ask` `{question}` | grounded answer with citations |
+
+## Project layout
+
+```
+newstracker/
+  ingest.py       yt-dlp source resolution + ffmpeg audio reader
+  transcriber.py  faster-whisper wrapper (GPU/CPU), commit/hold-back logic
+  pipeline.py     per-session worker thread, shared model, event fan-out
+  store.py        SQLite schema, FTS5 search
+  qa.py           context selection, prompt, Gemini call
+  app.py          FastAPI routes + SSE
+  static/         dashboard (vanilla JS, no build step)
+tests/            pytest: store, streaming commit logic, QA, API (no GPU or key needed)
+```
+
+```bash
+python -m pytest -q
+```

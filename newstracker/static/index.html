@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live News Tracker</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span> Live News Tracker</div>
+    <form id="start-form" class="start">
+      <input id="source" type="text" placeholder="YouTube live URL, stream URL or local file path" required>
+      <label class="check" title="Play recorded videos at real speed so they behave like a live feed">
+        <input id="pace" type="checkbox"> pace like live
+      </label>
+      <button type="submit">Start tracking</button>
+    </form>
+  </header>
+
+  <main class="layout">
+    <aside class="sessions">
+      <h2>Sessions</h2>
+      <ul id="session-list"></ul>
+      <p id="health" class="muted small"></p>
+    </aside>
+
+    <section class="transcript">
+      <div class="panel-head">
+        <div>
+          <h1 id="title">No session selected</h1>
+          <div id="meta" class="muted small"></div>
+        </div>
+        <input id="filter" type="search" placeholder="Search transcript…">
+      </div>
+      <div id="segments" class="segments">
+        <div class="empty">Paste a live news URL above to start. Each spoken sentence appears here with its timestamp.</div>
+      </div>
+      <button id="jump" class="jump hidden">↓ Jump to live</button>
+    </section>
+
+    <section class="chat">
+      <div class="panel-head"><h2>Ask the broadcast</h2></div>
+      <div id="messages" class="messages"></div>
+      <div class="chips">
+        <button data-q="What are the main headlines so far?">Headlines</button>
+        <button data-q="Summarize the last 10 minutes.">Last 10 min</button>
+        <button data-q="Which people, places and organizations were mentioned, and in what context?">Who &amp; where</button>
+        <button data-q="List any numbers, figures or statistics that were reported.">Numbers</button>
+      </div>
+      <form id="ask-form" class="ask">
+        <input id="question" type="text" placeholder="Ask anything about what was said…" autocomplete="off" required>
+        <button type="submit">Ask</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
