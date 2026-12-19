@@ -1,8 +1,6 @@
-# Live News Tracker & Query System
+# Live News Q&A
 
-Point it at a live news stream and it transcribes the broadcast as it happens,
-on your GPU. You can then ask questions about anything that was said, and every
-answer cites the exact moment in the broadcast.
+Turns a live news broadcast into text as it airs, and answers questions about it. Every answer points to the exact moment it was said.
 
 ```
 YouTube live / stream URL / video file
@@ -93,6 +91,11 @@ python -m newstracker             # http://127.0.0.1:8000
 Paste a YouTube live URL (any 24/7 news channel's live stream works) and click
 **Start tracking**. The first lines appear after about 15 seconds. The Whisper
 model downloads on first use.
+
+## Limits
+
+- Speed is measured, but the accuracy of the transcript and the answers is not yet.
+- Questions need a Gemini API key, and the transcript is sent to Google to answer them.
 
 ## Configuration (`.env`)
 
